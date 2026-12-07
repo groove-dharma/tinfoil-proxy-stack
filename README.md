@@ -56,6 +56,7 @@ http://tinfoil-proxy:3302/v1
 | `REQUEST_TIMEOUT` | no | `300` | Client timeout in seconds for calls to the Tinfoil enclave |
 | `EMBED_BATCH_SIZE` | no | `32` | Inputs per upstream call when a request exceeds one batch |
 | `LOG_LEVEL` | no | `INFO` | Python log level for the proxy |
+| `MODELS_CACHE_TTL` | no | 300 | Seconds the live model list is cached before re-querying |
 
 ## Endpoints
 
@@ -63,6 +64,7 @@ http://tinfoil-proxy:3302/v1
 - `GET /v1/models` (static catalog)
 - `POST /v1/chat/completions` (passthrough, streaming supported)
 - `POST /v1/embeddings` (passthrough with batching above 32 inputs)
+- `POST /v1/audio/transcriptions` (multipart passthrough: file + model)
 
 ## License
 
