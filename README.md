@@ -21,9 +21,10 @@ container network a single door to the enclaves.
 ## Features
 
 - **Attested passthrough**: built on the official
-  [tinfoil-python](https://github.com/tinfoilsh/tinfoil-python) SDK.
-  Attestation is verified by the SDK on every connection and it fails
-  closed: if the enclave is not running the published code, no data is sent.
+  [tinfoil-python](https://github.com/tinfoilsh/tinfoil-python) SDK using
+  `create_async_client`. Attestation is verified when the client is created,
+  and every request travels over that verified connection: if the enclave is
+  not running the published code, no data is sent.
 - **Embedding batching**: requests with more than 32 inputs are split into
   batches, sent sequentially and merged back into a single response, with
   `index` renumbered and `usage` totals summed. Neither the SDK nor the
@@ -31,9 +32,11 @@ container network a single door to the enclaves.
 - **Whitelisted parameters**: only known OpenAI-style parameters are
   forwarded (`KNOWN_CHAT` / `KNOWN_EMBED`), including `reasoning_effort`.
 - **Streaming**: `/v1/chat/completions` supports `stream: true` (SSE).
-- **Static model catalog**: `/v1/models` serves a static catalog so clients
-  can list models without hitting the enclave. Override it with
-  `TINFOIL_MODELS`.
+- **Live model discovery with a static fallback**: `/v1/models` lists models
+  through the verified OpenAI client and caches that response for
+  `MODELS_CACHE_TTL` seconds. If discovery fails, it serves the static
+  catalog. `TINFOIL_MODELS` supplies a manual catalog override; when set,
+  live discovery is off by design.
 
 ## Quick start
 

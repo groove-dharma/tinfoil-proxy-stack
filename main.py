@@ -3,27 +3,42 @@ import json
 import time
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response, File, Form, UploadFile
 from fastapi.responses import StreamingResponse
-from tinfoil import AsyncTinfoilAI
+from tinfoil import create_async_client
 
-app = FastAPI(title="Tinfoil Attestation Proxy")
+TINFOIL_API_KEY = os.environ.get("TINFOIL_API_KEY", "")
+client = None
+
+
+@asynccontextmanager
+async def lifespan(app):
+    """Create and verify the attested async OpenAI client before serving."""
+    global client
+    client = await create_async_client(
+        api_key=TINFOIL_API_KEY,
+        timeout=int(os.environ.get("REQUEST_TIMEOUT", "300")))
+    try:
+        yield
+    finally:
+        await client.close()
+
+
+app = FastAPI(title="Tinfoil Attestation Proxy", lifespan=lifespan)
 logger = logging.getLogger("tinfoil-proxy")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s [%(levelname)s] %(message)s")
 
-TINFOIL_API_KEY = os.environ.get("TINFOIL_API_KEY", "")
-client = AsyncTinfoilAI(api_key=TINFOIL_API_KEY, timeout=int(os.environ.get("REQUEST_TIMEOUT", "300")))
-
 KNOWN_CHAT = {"model", "messages", "temperature", "max_tokens", "top_p",
- "frequency_penalty", "presence_penalty", "stop", "stream",
- "response_format", "seed", "n", "logprobs", "top_logprobs",
- "user", "tools", "tool_choice", "logit_bias",
- "reasoning_effort"}
+              "frequency_penalty", "presence_penalty", "stop", "stream",
+              "response_format", "seed", "n", "logprobs", "top_logprobs",
+              "user", "tools", "tool_choice", "logit_bias",
+              "reasoning_effort"}
 KNOWN_EMBED = {"model", "input", "encoding_format", "dimensions", "user"}
 
-# Fallback catalog: served while the SDK cannot list models live. Keep it
-# current against https://tinfoil.sh/models. TINFOIL_MODELS overrides both
-# this catalog and live discovery.
+# Fallback catalog: served if live discovery fails. Keep it current against
+# https://tinfoil.sh/models. TINFOIL_MODELS overrides both this catalog and
+# live discovery.
 STATIC_MODELS = {
     "object": "list",
     "data": [
@@ -36,6 +51,7 @@ STATIC_MODELS = {
         {"id": "inkling-2-small", "object": "model", "owned_by": "tinfoil"},
         {"id": "llama3-3-70b", "object": "model", "owned_by": "tinfoil"},
         {"id": "nomic-embed-text", "object": "model", "owned_by": "tinfoil"},
+        {"id": "qwen-embed-text", "object": "model", "owned_by": "tinfoil"},
         {"id": "whisper-large-v3-turbo", "object": "model", "owned_by": "tinfoil"},
         {"id": "voxtral-small-24b", "object": "model", "owned_by": "tinfoil"},
         {"id": "voxtral-mini-4b-realtime", "object": "model", "owned_by": "tinfoil"},
@@ -64,23 +80,23 @@ _models_cache = {"payload": None, "fetched_at": 0.0}
 _models_lock = asyncio.Lock()
 
 async def _discover_models():
-    """Live list through the SDK if this SDK version exposes it, else None."""
-    models_api = getattr(client, "models", None)
-    if models_api is None or not hasattr(models_api, "list"):
-        return None
-    resp = await models_api.list()
+    """List available models through the verified async OpenAI client."""
+    resp = await client.models.list()
     data = getattr(resp, "data", None) or []
     out = [{"id": mid, "object": "model", "owned_by": "tinfoil"}
            for mid in (getattr(m, "id", None) for m in data) if mid]
     return {"object": "list", "data": out} if out else None
 
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
 
+
 @app.get("/")
 async def root():
     return {"service": "tinfoil-attestation-proxy", "attestation": True}
+
 
 @app.get("/v1/models")
 async def list_models():
@@ -100,7 +116,8 @@ async def list_models():
                 payload = STATIC_MODELS
             _models_cache["payload"] = payload
             _models_cache["fetched_at"] = time.monotonic()
-        return Response(content=json.dumps(_models_cache["payload"]), media_type="application/json")
+    return Response(content=json.dumps(_models_cache["payload"]), media_type="application/json")
+
 
 # Audio transcription passthrough. The form signature is the whitelist:
 # only the file and the model are accepted. Nothing richer is forwarded
@@ -120,6 +137,7 @@ async def audio_transcriptions(file: UploadFile = File(...), model: str = Form(.
         return Response(content=json.dumps({"error": {"message": str(e), "type": "proxy_error"}}),
                         status_code=status_code, media_type="application/json")
 
+
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
     body = await request.json()
@@ -127,15 +145,18 @@ async def chat_completions(request: Request):
     try:
         if kwargs.get("stream"):
             stream = await client.chat.completions.create(**kwargs)
+
             async def generate():
                 async for chunk in stream:
                     yield f"data: {chunk.model_dump_json()}\n\n"
             yield_done = "data: [DONE]\n\n"
+
             async def gen():
                 async for chunk in generate():
                     yield chunk
                 yield yield_done
             return StreamingResponse(gen(), media_type="text/event-stream")
+
         response = await client.chat.completions.create(**kwargs)
         return Response(content=response.model_dump_json(), media_type="application/json")
     except Exception as e:
@@ -143,6 +164,7 @@ async def chat_completions(request: Request):
         status_code = getattr(e, 'status_code', None) or 502
         return Response(content=json.dumps({"error": {"message": str(e), "type": "proxy_error"}}),
                         status_code=status_code, media_type="application/json")
+
 
 @app.post("/v1/embeddings")
 async def embeddings(request: Request):
