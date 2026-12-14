@@ -21,6 +21,8 @@ jobs:
     permissions:
       contents: write
       actions: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -36,11 +38,17 @@ jobs:
           fi
           git tag "v$VERSION"
           git push origin "v$VERSION"
-          curl -s -X POST \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
+          HTTP_CODE=$(curl -s -o /tmp/autotag-dispatch.json -w '%{http_code}' \
+            -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build.yaml/dispatches" \
-            -d '{"ref":"${{ github.sha }}","inputs":{"version":"'"$VERSION"'"}}'
+            -d '{"ref":"${{ github.sha }}","inputs":{"version":"'"$VERSION"'"}}')
+          if [ "$HTTP_CODE" != "204" ]; then
+            echo "::error ::autotag dispatch failed (HTTP $HTTP_CODE)"
+            cat /tmp/autotag-dispatch.json
+            exit 1
+          fi
 
   docker:
     runs-on: ubuntu-latest
