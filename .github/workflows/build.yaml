@@ -43,7 +43,7 @@ jobs:
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build.yaml/dispatches" \
-            -d '{"ref":"${{ github.sha }}","inputs":{"version":"'"$VERSION"'"}}')
+            -d '{"ref":"v'"$VERSION"'","inputs":{"version":"'"$VERSION"'"}}')
           if [ "$HTTP_CODE" != "204" ]; then
             echo "::error ::autotag dispatch failed (HTTP $HTTP_CODE)"
             cat /tmp/autotag-dispatch.json
